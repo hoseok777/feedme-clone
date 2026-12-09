@@ -141,6 +141,19 @@ describe("변환", () => {
     expect(screen.getByRole("button", { name: "변환하기" })).toBeEnabled();
   });
 
+  // Review finding, reproduced: a rejected server action call left "변환 중…" forever.
+  test("서버 호출 자체가 실패해도 가져오기 실패를 보여 주고 다시 시도할 수 있다", async () => {
+    const convert = vi.fn(async (): Promise<ConvertResult> => {
+      throw new TypeError("Failed to fetch");
+    });
+    const { user, input } = setup(convert);
+    await user.type(input, shortPage.url);
+    await user.click(screen.getByRole("button", { name: "변환하기" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("페이지를 가져오지 못했어요");
+    expect(screen.getByRole("button", { name: "변환하기" })).toBeEnabled();
+  });
+
   test("본문이 비어 있으면 본문 없음 안내를 보여 준다", async () => {
     const convert = vi.fn(async () => ({ ok: false, error: "empty" }) as ConvertResult);
     const { user, input } = setup(convert);

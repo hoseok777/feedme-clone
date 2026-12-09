@@ -66,7 +66,7 @@ export function Converter({ convert }: { convert: (url: string) => Promise<Conve
     const id = ++requestId.current;
     setUrl(href);
     setView({ kind: "loading" });
-    const result = await convert(href);
+    const result: ConvertResult = await convert(href).catch(() => ({ ok: false, error: "fetch" }));
     if (id !== requestId.current) return;
     setView(result.ok ? { kind: "result", page: result.page } : { kind: "error", result });
   }
