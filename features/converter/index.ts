@@ -1,2 +1,3 @@
 export { convertUrl } from "./actions";
-export { Converter } from "./converter";
+export { ArticleView, Converter } from "./converter";
+export type { SaveResult } from "./types";

@@ -22,6 +22,9 @@ export async function SiteHeader() {
       <nav className="flex items-center gap-1">
         {signedIn ? (
           <>
+            <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/saved" />}>
+              저장한 글
+            </Button>
             <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/settings" />}>
               설정
             </Button>

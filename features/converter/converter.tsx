@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  BookmarkCheckIcon,
+  BookmarkIcon,
   CheckIcon,
   ChevronDownIcon,
   CircleAlertIcon,
@@ -12,7 +14,8 @@ import {
   PlusIcon,
   XIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
@@ -34,7 +37,7 @@ import {
   planLlmHandoff,
   type LlmTarget,
 } from "./markdown-export";
-import type { ConvertResult, ExtractedPage } from "./types";
+import type { ConvertResult, ExtractedPage, SaveResult } from "./types";
 
 const PRESETS = ["요약해줘", "한국어로 번역해줘", "쉽게 설명해줘"];
 const EXAMPLES = ["https://stephango.com/saw", "https://react.dev/learn"];
@@ -47,14 +50,28 @@ type View =
   | { kind: "error"; result: Extract<ConvertResult, { ok: false }> }
   | { kind: "result"; page: ExtractedPage };
 
-export function Converter({ convert }: { convert: (url: string) => Promise<ConvertResult> }) {
+export function Converter({
+  convert,
+  save,
+  initialUrl,
+}: {
+  convert: (url: string) => Promise<ConvertResult>;
+  /** Saves the converted page for the signed-in user; answers "auth" when nobody is signed in. */
+  save?: (page: ExtractedPage) => Promise<SaveResult>;
+  /** Converted once on mount, e.g. when returning from the login screen. */
+  initialUrl?: string;
+}) {
+  const router = useRouter();
   const [url, setUrl] = useState("");
   const [view, setView] = useState<View>({ kind: "empty" });
   const [promptOpen, setPromptOpen] = useState(false);
   const [prompt, setPrompt] = useState("");
   // Bumped by every new request and by clear, so a late result is dropped.
   const requestId = useRef(0);
+  const started = useRef(false);
   const pending = view.kind === "loading";
+  const [saving, setSaving] = useState(false);
+  const [savedUrl, setSavedUrl] = useState<string | null>(null);
 
   async function run(raw: string) {
     if (pending || !raw.trim()) return;
@@ -65,14 +82,39 @@ export function Converter({ convert }: { convert: (url: string) => Promise<Conve
     }
     const id = ++requestId.current;
     setUrl(href);
+    setSavedUrl(null);
     setView({ kind: "loading" });
     const result: ConvertResult = await convert(href).catch(() => ({ ok: false, error: "fetch" }));
     if (id !== requestId.current) return;
     setView(result.ok ? { kind: "result", page: result.page } : { kind: "error", result });
   }
 
+  useEffect(() => {
+    if (started.current || !initialUrl) return;
+    started.current = true;
+    setUrl(initialUrl);
+    run(initialUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once for the URL the page was opened with
+  }, []);
+
+  async function savePage(page: ExtractedPage) {
+    if (!save || saving) return;
+    setSaving(true);
+    const result: SaveResult = await save(page).catch(() => ({ ok: false, error: "failed" }));
+    setSaving(false);
+    if (result.ok) {
+      setSavedUrl(page.url);
+    } else if (result.error === "auth") {
+      const back = `/?url=${encodeURIComponent(page.url)}`;
+      router.push(`/auth/login?next=${encodeURIComponent(back)}`);
+    } else {
+      toast.error("저장하지 못했어요", { description: "잠시 후 다시 시도해 주세요." });
+    }
+  }
+
   function clearAll() {
     requestId.current++;
+    setSavedUrl(null);
     setUrl("");
     setView({ kind: "empty" });
     setPrompt("");
@@ -192,10 +234,47 @@ export function Converter({ convert }: { convert: (url: string) => Promise<Conve
             promptOpen={promptOpen}
             onPromptChange={setPrompt}
             onPromptOpenChange={setPromptOpen}
+            extraActions={
+              save && (
+                <Button
+                  variant={savedUrl === view.page.url ? "secondary" : "default"}
+                  className="flex-1 sm:flex-none"
+                  disabled={saving}
+                  onClick={() => savePage(view.page)}
+                >
+                  {saving ? (
+                    <Loader2Icon className="animate-spin" />
+                  ) : savedUrl === view.page.url ? (
+                    <BookmarkCheckIcon />
+                  ) : (
+                    <BookmarkIcon />
+                  )}
+                  {saving ? "저장 중…" : savedUrl === view.page.url ? "저장됨" : "저장"}
+                </Button>
+              )
+            }
           />
           <ResultView page={view.page} />
         </div>
       )}
+    </div>
+  );
+}
+
+/** A converted article with its export actions, for screens that already hold the article. */
+export function ArticleView({ page }: { page: ExtractedPage }) {
+  const [prompt, setPrompt] = useState("");
+  const [promptOpen, setPromptOpen] = useState(false);
+  return (
+    <div className="flex flex-col gap-4">
+      <ExportPanel
+        page={page}
+        prompt={prompt}
+        promptOpen={promptOpen}
+        onPromptChange={setPrompt}
+        onPromptOpenChange={setPromptOpen}
+      />
+      <ResultView page={page} />
     </div>
   );
 }
@@ -244,12 +323,14 @@ function ExportPanel({
   promptOpen,
   onPromptChange,
   onPromptOpenChange,
+  extraActions,
 }: {
   page: ExtractedPage;
   prompt: string;
   promptOpen: boolean;
   onPromptChange: (value: string) => void;
   onPromptOpenChange: (open: boolean) => void;
+  extraActions?: ReactNode;
 }) {
   const [copied, setCopied] = useState(false);
   const document = buildExportMarkdown(page);
@@ -299,6 +380,7 @@ function ExportPanel({
   return (
     <div className="flex flex-col gap-3.5 rounded-xl border bg-card p-4 text-card-foreground">
       <div className="flex flex-wrap gap-2">
+        {extraActions}
         <Button variant="outline" className="flex-1 sm:flex-none" onClick={copy}>
           {copied ? <CheckIcon /> : <CopyIcon />}
           {copied ? "복사했어요" : "복사하기"}

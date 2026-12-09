@@ -3,8 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { Toaster } from "sonner";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+
 import { Converter } from "./converter";
-import type { ConvertResult, ExtractedPage } from "./types";
+import type { ConvertResult, ExtractedPage, SaveResult } from "./types";
 
 const shortPage: ExtractedPage = {
   url: "https://minji.blog/notes/small-tools",
@@ -28,13 +31,16 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-function setup(convert: (url: string) => Promise<ConvertResult>) {
+function setup(
+  convert: (url: string) => Promise<ConvertResult>,
+  extra: { save?: (page: ExtractedPage) => Promise<SaveResult>; initialUrl?: string } = {},
+) {
   const user = userEvent.setup();
   // userEvent.setup() installs its own clipboard; replace it after setup.
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   render(
     <>
-      <Converter convert={convert} />
+      <Converter convert={convert} {...extra} />
       <Toaster />
     </>,
   );
@@ -321,5 +327,70 @@ describe("프롬프트", () => {
 
     await user.click(trigger);
     await waitFor(() => expect(screen.getByRole("textbox", { name: /프롬프트/ })).toHaveValue("요약해줘"));
+  });
+});
+
+describe("저장", () => {
+  async function convertAndGetSave(save: (page: ExtractedPage) => Promise<SaveResult>) {
+    const convert = vi.fn(async () => ({ ok: true, page: shortPage }) as ConvertResult);
+    const ctx = setup(convert, { save });
+    await ctx.user.type(ctx.input, shortPage.url);
+    await ctx.user.click(screen.getByRole("button", { name: "변환하기" }));
+    await screen.findByRole("heading", { name: shortPage.title });
+    return ctx;
+  }
+
+  beforeEach(() => push.mockClear());
+
+  test("변환만 해서는 저장하지 않고, 저장을 누르면 저장되어 저장됨으로 바뀐다", async () => {
+    const save = vi.fn(async () => ({ ok: true }) as SaveResult);
+    const { user } = await convertAndGetSave(save);
+    expect(save).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(save).toHaveBeenCalledWith(shortPage);
+    expect(await screen.findByRole("button", { name: "저장됨" })).toBeInTheDocument();
+  });
+
+  test("저장하는 동안 버튼이 비활성화되어 중복 요청이 나가지 않는다", async () => {
+    let finish!: (r: SaveResult) => void;
+    const save = vi.fn(() => new Promise<SaveResult>((resolve) => (finish = resolve)));
+    const { user } = await convertAndGetSave(save);
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    const busy = screen.getByRole("button", { name: "저장 중…" });
+    expect(busy).toBeDisabled();
+    await user.click(busy);
+    expect(save).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ ok: true }));
+    expect(await screen.findByRole("button", { name: "저장됨" })).toBeInTheDocument();
+  });
+
+  test("로그아웃 상태면 같은 글로 돌아오는 로그인 주소로 보낸다", async () => {
+    const save = vi.fn(async () => ({ ok: false, error: "auth" }) as SaveResult);
+    const { user } = await convertAndGetSave(save);
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    const next = `/?url=${encodeURIComponent(shortPage.url)}`;
+    expect(push).toHaveBeenCalledWith(`/auth/login?next=${encodeURIComponent(next)}`);
+    expect(screen.queryByRole("button", { name: "저장됨" })).not.toBeInTheDocument();
+  });
+
+  test("저장이 실패하면 실패를 알리고 다시 시도할 수 있다", async () => {
+    const save = vi
+      .fn<(page: ExtractedPage) => Promise<SaveResult>>()
+      .mockResolvedValueOnce({ ok: false, error: "failed" })
+      .mockResolvedValueOnce({ ok: true });
+    const { user } = await convertAndGetSave(save);
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(await screen.findByText("저장하지 못했어요")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(await screen.findByRole("button", { name: "저장됨" })).toBeInTheDocument();
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  test("initialUrl로 열리면 자동으로 변환한다", async () => {
+    const convert = vi.fn(async () => ({ ok: true, page: shortPage }) as ConvertResult);
+    setup(convert, { initialUrl: shortPage.url });
+    await screen.findByRole("heading", { name: shortPage.title });
+    expect(convert).toHaveBeenCalledTimes(1);
+    expect(convert).toHaveBeenCalledWith(shortPage.url);
   });
 });
