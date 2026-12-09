@@ -6,3 +6,4 @@
 - [dependency-versions](dependency-versions.md) — Read when upgrading dependencies, pinning versions, or wondering why TypeScript stays on 6.x.
 - [content-extraction](content-extraction.md) — Read when changing how pages are fetched or how their main content is extracted to Markdown.
 - [llm-handoff](llm-handoff.md) — Read when changing how converted content is sent to ChatGPT, Claude, or another LLM chat.
+- [saved-articles](saved-articles.md) — Read when changing what gets saved from a conversion, who can see saved articles, or how the saved list works.
